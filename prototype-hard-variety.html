@@ -1,0 +1,188 @@
+<!doctype html>
+<!-- PROTOTYPE - throwaway. Not part of the game. -->
+<html lang="en">
+<meta charset="utf-8">
+<title>PROTOTYPE: variety on hard</title>
+<style>
+  body{font:16px/1.5 system-ui,sans-serif;max-width:640px;margin:32px auto;padding:0 16px;color:#1c1c1c;background:#fff}
+  button{font:inherit;padding:6px 12px;border:1px solid #bbb;border-radius:6px;background:#fff;color:inherit;cursor:pointer}
+  button.on{background:#2456c7;border-color:#2456c7;color:#fff}
+  button:disabled{cursor:default;opacity:.45}
+  #board{display:grid;grid-template-columns:repeat(3,96px);gap:6px;margin:16px 0}
+  #board button{height:96px;font-size:36px;position:relative;opacity:1}
+  #board small{position:absolute;bottom:4px;left:0;right:0;font-size:11px;color:#666}
+  #board .best{border:3px solid #2456c7}
+  #board .last{background:#e6edfb}
+  .row{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}
+  li{font-family:ui-monospace,monospace}
+</style>
+
+<h1>Variety on hard</h1>
+<p><b>Question:</b> when several moves are equally good, should the hard computer pick one at random,
+or always the same one? Play a few games each way. It never loses in either mode.</p>
+
+<div class="row">Hard computer picks:
+  <button id="random">at random among the best</button>
+  <button id="first">always the lowest number</button>
+</div>
+
+<h3>Start a game</h3>
+<div class="row">
+  <button id="youStart">You start (X)</button>
+  <button id="cpuStart">Computer starts (X)</button>
+  <button id="hints">Show how good each square is</button>
+</div>
+
+<h3>Walkthroughs</h3>
+<div class="row" id="tabs"></div>
+<p id="about"></p>
+<div class="row" id="steps"></div>
+
+<h3 id="status"></h3>
+<p id="last"></p>
+<div id="board"></div>
+
+<h3>Finished games</h3>
+<p id="summary"></p>
+<ol id="history"></ol>
+
+<script>
+// ---- Pure logic: no page access ----
+const Logic = (() => {
+  const LINES = [[0,1,2],[3,4,5],[6,7,8],[0,3,6],[1,4,7],[2,5,8],[0,4,8],[2,4,6]];
+  const winner = b => { for (const [x,y,z] of LINES) if (b[x] && b[x]===b[y] && b[x]===b[z]) return b[x]; return null; };
+  const empty = b => b.map((v,i) => v ? null : i).filter(i => i !== null);
+  const other = m => m === 'X' ? 'O' : 'X';
+  const play = (b,i,m) => b.map((v,j) => j === i ? m : v);
+  const memo = new Map();
+  // Value for the mark about to move. Faster wins and slower losses score higher.
+  function value(b, m) {
+    const key = b.map(v => v || '.').join('') + m;
+    if (memo.has(key)) return memo.get(key);
+    let v;
+    if (winner(b)) v = -(1 + empty(b).length);
+    else if (!empty(b).length) v = 0;
+    else v = Math.max(...empty(b).map(i => -value(play(b,i,m), other(m))));
+    memo.set(key, v);
+    return v;
+  }
+  const scores = (b,m) => empty(b).map(i => ({ square: i, value: -value(play(b,i,m), other(m)) }));
+  function bestMoves(b,m) {
+    const s = scores(b,m), top = Math.max(...s.map(x => x.value));
+    return s.filter(x => x.value === top).map(x => x.square);
+  }
+  const choose = (b,m,mode,rnd = Math.random) => {
+    const best = bestMoves(b,m);
+    return mode === 'random' ? best[Math.floor(rnd() * best.length)] : best[0];
+  };
+  return { winner, empty, other, play, scores, bestMoves, choose };
+})();
+
+// ---- Throwaway page ----
+const $ = id => document.getElementById(id);
+let mode = 'random', hints = false, g, history = [], scenario = 0, step = 0;
+
+function start(cpuFirst) {
+  g = { board: Array(9).fill(null), turn: 'X', cpu: cpuFirst ? 'X' : 'O', moves: [], note: '', done: false };
+  if (cpuFirst) cpuMove();
+  render();
+}
+function move(i) {
+  g.board = Logic.play(g.board, i, g.turn);
+  g.moves.push(i + 1);
+  g.turn = Logic.other(g.turn);
+  const w = Logic.winner(g.board);
+  if (w || !Logic.empty(g.board).length) {
+    g.done = true;
+    g.result = !w ? 'Draw' : w === g.cpu ? 'Computer wins' : 'You win';
+    history.push({ mode, moves: g.moves.join(' '), result: g.result });
+  }
+}
+function cpuMove() {
+  const best = Logic.bestMoves(g.board, g.turn);
+  const i = Logic.choose(g.board, g.turn, mode);
+  g.note = `Computer took square ${i+1}. Equally good choices were: ${best.map(x => x+1).join(', ')}.`;
+  move(i);
+}
+function human(i) {
+  if (g.done || g.board[i]) return;
+  g.note = '';
+  move(i);
+  if (!g.done) cpuMove();
+  render();
+}
+
+const SCENARIOS = [
+  { name: 'Computer opens', about: 'All nine openings lead to a draw with perfect play. Start a few times and watch whether the opening changes.',
+    steps: [['Computer starts', () => start(true)], ['Start again', () => start(true)], ['And again', () => start(true)]] },
+  { name: 'You take the centre', about: 'Only the corners hold the draw. Randomness stays within them.',
+    steps: [['You start', () => start(false)], ['Take square 5', () => human(4)]] },
+  { name: 'You take a corner', about: 'Only the centre holds the draw, so there is no variety at this point.',
+    steps: [['You start', () => start(false)], ['Take square 1', () => human(0)]] },
+  { name: 'Illegal move', about: 'Choosing a taken square changes nothing.',
+    steps: [['You start', () => start(false)], ['Take square 5', () => human(4)], ['Take square 5 again', () => human(4)]] },
+];
+
+function render() {
+  $('random').className = mode === 'random' ? 'on' : '';
+  $('first').className = mode === 'first' ? 'on' : '';
+  $('hints').className = hints ? 'on' : '';
+  $('status').textContent = g.done ? g.result : `Your turn (${g.turn})`;
+  $('last').textContent = g.note;
+  const board = $('board');
+  board.textContent = '';
+  const show = hints && !g.done;
+  const s = show ? Logic.scores(g.board, g.turn) : [];
+  const best = show ? Logic.bestMoves(g.board, g.turn) : [];
+  g.board.forEach((mark, i) => {
+    const b = document.createElement('button');
+    b.textContent = mark || i + 1;
+    if (!mark) b.style.color = '#999';
+    if (g.moves.at(-1) === i + 1) b.classList.add('last');
+    if (best.includes(i)) b.classList.add('best');
+    const x = s.find(e => e.square === i);
+    if (x) {
+      const t = document.createElement('small');
+      t.textContent = x.value > 0 ? 'you can win' : x.value < 0 ? 'you lose' : 'draw';
+      b.append(t);
+    }
+    b.onclick = () => human(i);
+    board.append(b);
+  });
+  for (const m of ['random','first']) {
+    const h = history.filter(x => x.mode === m);
+    history[m] = `${h.length} played, ${new Set(h.map(x => x.moves)).size} different`;
+  }
+  $('summary').textContent = `Random: ${history.random}. Lowest number: ${history.first}.`;
+  $('history').replaceChildren(...history.map(x => {
+    const li = document.createElement('li');
+    li.textContent = `${x.mode === 'random' ? 'random' : 'lowest'}: ${x.moves} (${x.result})`;
+    return li;
+  }));
+  renderScenario();
+}
+function renderScenario() {
+  $('tabs').replaceChildren(...SCENARIOS.map((sc, i) => {
+    const b = document.createElement('button');
+    b.textContent = sc.name;
+    b.className = i === scenario ? 'on' : '';
+    b.onclick = () => { scenario = i; step = 0; start(false); };
+    return b;
+  }));
+  $('about').textContent = SCENARIOS[scenario].about;
+  $('steps').replaceChildren(...SCENARIOS[scenario].steps.map(([label, act], i) => {
+    const b = document.createElement('button');
+    b.textContent = `${i+1}. ${label}`;
+    b.disabled = i !== step && i !== 0;
+    b.onclick = () => { step = i + 1; act(); };
+    return b;
+  }));
+}
+$('random').onclick = () => { mode = 'random'; start(g.cpu === 'X'); };
+$('first').onclick = () => { mode = 'first'; start(g.cpu === 'X'); };
+$('hints').onclick = () => { hints = !hints; render(); };
+$('youStart').onclick = () => start(false);
+$('cpuStart').onclick = () => start(true);
+start(false);
+</script>
+</html>
